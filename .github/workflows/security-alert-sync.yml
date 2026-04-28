@@ -1,7 +1,11 @@
 name: Sync Resolved Alerts → Linear
 
-# Demo workflow — manual dispatch only on the public showcase.
-# Configure LINEAR_API_KEY repo secret to test.
+# Companion to security-digest. Every 6h in my private repo it walks
+# the open Linear tickets, checks if GitHub still considers each alert
+# open, and closes the ticket if not. Stops the tracker filling up with
+# stale findings.
+#
+# Manual dispatch here on the public copy. Needs secrets.LINEAR_API_KEY.
 
 on:
   workflow_dispatch:

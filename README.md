@@ -1,117 +1,129 @@
 # portfolio-infra-gcp
 
-GCP infrastructure-as-code and DevSecOps automation behind [jelilahounou.com](https://jelilahounou.com).
+The infra and DevSecOps stuff behind [jelilahounou.com](https://jelilahounou.com).
 
-The application code lives in a private repo. This repo holds the **public-facing infra layer**: Terraform, CI/CD workflows, and the security automation pipeline.
+The app code stays private — this repo is the public part: Terraform, GitHub Actions, and a small security automation pipeline I built to keep my own alerts under control.
+
+I'm a DevOps engineer. The reason this repo exists is so people can actually look at how I build and operate things, not just read it on a CV.
 
 ---
 
-## Architecture
+## What's running
+
+A single GCE `e2-small` on Debian 12, behind a Dokploy install that handles HTTPS, deploys, and rollbacks. Postgres in a container next to the app. Boring, on purpose.
 
 ```mermaid
 flowchart LR
-    Dev[Developer] -->|git push| GH[GitHub Actions]
+    Dev[git push] --> GH[GitHub Actions]
     GH -->|deploy via API| Dokploy
     Dokploy -->|docker compose| VM[GCE e2-small]
-    VM -.->|reverse proxy| Internet
-    GH -->|daily 7am UTC| Digest[Security Digest Bot]
-    Digest -->|Groq LLM| Issue[GitHub Issue]
-    Digest -->|GraphQL| Linear[Linear Tickets]
-    Sync[Alert Sync] -->|6h cron| Linear
+    VM -.-> Internet
+    GH -->|7am UTC| Digest[security-digest]
+    Digest -->|Groq Llama 3.3| Issue[GitHub issue]
+    Digest -->|GraphQL| Linear
+    Sync[alert-sync, every 6h] --> Linear
 ```
 
-- **Compute**: 1× GCE `e2-small` (Debian 12), Dokploy-managed
-- **Network**: dedicated VPC + subnet, firewall rules scoped via tags
-- **Reverse proxy**: Traefik (managed by Dokploy)
-- **DB**: PostgreSQL containerized, persistent volume
+Stack:
 
----
-
-## Stack
-
-| Layer | Tool |
-|---|---|
-| IaC | Terraform 1.9 + `hashicorp/google` provider |
-| Config mgmt | Ansible (private — secrets to rotate before publishing) |
-| PaaS | [Dokploy](https://dokploy.com) on Hetzner→GCP |
-| CI | GitHub Actions |
-| IaC scan | Checkov + TFLint |
-| Code scan | CodeQL (free on public) |
-| AI security digest | Groq (Llama 3.3 70B) |
-| Ticketing | Linear (via GraphQL API) |
+- **Terraform 1.9** with the `hashicorp/google` provider for VPC + firewall + GCE
+- **Dokploy** as the PaaS layer (rollback, HTTPS, env config)
+- **GitHub Actions** for CI and the security pipeline
+- **Checkov** + **TFLint** to lint the Terraform on PR
+- **CodeQL** because it's free on public repos and catches things in the GitHub Actions YAML I would otherwise miss
+- **Groq (Llama 3.3 70B)** for the daily security summary — turns CodeQL rule IDs into "here's what an attacker could actually do"
+- **Linear** as the ticketing layer, auto-synced with GitHub alert state
 
 ---
 
 ## Repo layout
 
 ```
-.
-├── terraform/                  # GCP infra (VPC, firewall, GCE instance)
-│   ├── main.tf                 # provider + version constraints
-│   ├── network.tf              # VPC + subnet + firewall rules
-│   ├── compute.tf              # GCE instance + SSH metadata
-│   ├── variables.tf            # all inputs
-│   ├── output.tf               # public IP, ssh command
-│   └── terraform.tfvars.example
-├── .github/
-│   ├── workflows/
-│   │   ├── terraform.yml       # fmt + validate + tflint on PR
-│   │   ├── checkov.yml         # IaC security scan + SARIF upload
-│   │   ├── codeql.yml          # GitHub Actions security scan
-│   │   ├── security-digest.yml # daily digest (manual dispatch on public)
-│   │   └── security-alert-sync.yml
-│   ├── scripts/
-│   │   └── security-digest.sh  # cross-repo alert aggregator + Groq summary
-│   └── dependabot.yml
-├── .coderabbit.yaml            # AI code review config
-└── docs/
-    └── architecture.md
+terraform/                  GCP infra — VPC, firewall, GCE instance
+  main.tf                   provider + version pins
+  network.tf                VPC + subnet + firewall rules
+  compute.tf                GCE instance + SSH metadata
+  variables.tf              all inputs, no hardcoded values
+  output.tf                 public IP + a ready-to-paste ssh command
+  terraform.tfvars.example  copy this, fill in your project ID
+
+.github/
+  workflows/
+    terraform.yml           fmt + validate + tflint on PR
+    checkov.yml             IaC security scan, uploads SARIF
+    codeql.yml              GitHub Actions security scan
+    security-digest.yml     runs the digest script
+    security-alert-sync.yml closes Linear tickets when GitHub resolves an alert
+  scripts/
+    security-digest.sh      the actual logic — env-var driven, fork-friendly
+  dependabot.yml
+
+docs/
+  architecture.md           why I picked this stack, what I rejected, what I'd do differently
 ```
 
 ---
 
-## Quick start (Terraform)
+## Running the Terraform
 
 ```bash
 cd terraform
 cp terraform.tfvars.example terraform.tfvars
-# edit terraform.tfvars with your project_id, ssh_user, etc.
+# edit it — at minimum: project_id, ssh_user
 
 terraform init
 terraform plan
 terraform apply
 ```
 
-Outputs include `server_ip` and a ready-to-paste `ssh_command`.
+Outputs include the public IP and a ready-to-paste `ssh` command. Nothing fancy.
 
 ---
 
-## Security tooling
+## The security automation pipeline
 
-The `security-digest.sh` script aggregates security alerts across the repos of an owner:
+This is the part I'm proudest of. The problem it solves:
 
-1. Lists active repos via `gh repo list`
-2. Pulls **CodeQL** + **Dependabot** alerts from each
-3. Sends the JSON to **Groq's Llama 3.3 70B** with a DevOps-tone prompt
-4. Files a single daily GitHub issue with the AI-generated summary
-5. Creates one Linear ticket per finding (severity → priority mapping)
-6. A separate `security-alert-sync` workflow auto-closes Linear tickets when the GitHub alert is resolved
+GitHub gives you Dependabot + CodeQL alerts. Across 10 repos that's 10 inboxes, no triage discipline, and nothing closes the loop with whatever tracker you actually use. So most days you just... ignore them.
 
-**Configuration** (repo settings):
-- `vars.LINEAR_TEAM_KEY` — Linear team key (optional, skips Linear if absent)
-- `secrets.GROQ_API_KEY` — enables AI summary (falls back to raw alert list)
-- `secrets.LINEAR_API_KEY` — enables Linear ticket creation
+What `security-digest.sh` does:
 
-By default everything scans the repo it runs in — fork-friendly, no hardcoded targets.
+1. Lists my active repos via `gh repo list`
+2. Pulls open CodeQL + Dependabot alerts from each
+3. Sends the JSON to Groq's Llama 3.3 with a "talk to a DevOps engineer" prompt
+4. Files **one** GitHub issue with the AI summary — readable on a phone with coffee
+5. Creates one Linear ticket per finding, with a hidden `<!-- alert-ref:... -->` tag in the description
+6. A separate workflow runs every 6h and auto-closes Linear tickets when the GitHub alert is resolved
+
+Cost: about $0.002 per digest. Time it saves me weekly: 30+ minutes I'd otherwise spend ignoring emails.
+
+The script is environment-variable driven — no hardcoded repo names. By default it scans the repo it runs in, so a fork works without edits.
+
+Configure it via:
+
+| Variable / Secret | Purpose | Optional? |
+|---|---|---|
+| `vars.LINEAR_TEAM_KEY` | which Linear team to file under | yes (skips Linear if absent) |
+| `secrets.GROQ_API_KEY` | enables the AI summary | yes (falls back to raw alert list) |
+| `secrets.LINEAR_API_KEY` | enables ticket creation | yes |
 
 ---
 
 ## Why these choices
 
-See [docs/architecture.md](docs/architecture.md) for the rationale behind each major decision (PaaS choice, VM sizing, firewall model, observability).
+The short version is in [docs/architecture.md](docs/architecture.md). Includes what I rejected (Vercel, k8s, e2-micro) and what I'd do differently with a bigger budget.
+
+---
+
+## What's not in here yet
+
+- **Ansible** — I have a playbook but it has hardcoded password salts and bcrypt hashes. Need to rotate everything and move to Ansible Vault before going public.
+- **Monitoring** — Prometheus + Grafana planned. Not a priority right now.
+- **Backups** — currently a manual `pg_dump` cron, want to push to GCS with rotation.
+- **Multi-environment** — single VM, no staging. Acceptable trade-off for a portfolio.
 
 ---
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT — see [LICENSE](LICENSE). Take whatever's useful.

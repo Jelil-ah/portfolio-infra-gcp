@@ -19,6 +19,8 @@ resource "google_compute_firewall" "ssh" {
     ports    = ["22"]
   }
 
+  # Open to the world, but the OS only accepts SSH keys (password auth off).
+  # Locking this to a /32 of my home IP is the obvious next step.
   source_ranges = ["0.0.0.0/0"]
   target_tags   = [var.vm_name]
 }

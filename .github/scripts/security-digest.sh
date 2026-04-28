@@ -1,8 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Configuration via environment variables (injected by the workflow).
-# All three default to the running repo, so a fork "just works" without edits.
+# Daily security digest.
+#
+# Walks every active repo for an owner, pulls open CodeQL + Dependabot alerts,
+# files one summary issue, and creates Linear tickets so the tracker stays
+# the source of truth instead of email.
+#
+# Everything is env-var driven. The workflow that calls this passes in the
+# defaults from the GitHub context, so on a fresh fork it scans the running
+# repo and nothing else needs to change.
+
 OWNER="${REPO_OWNER:-${GITHUB_REPOSITORY_OWNER:?REPO_OWNER or GITHUB_REPOSITORY_OWNER required}}"
 REPO_TARGET="${REPO_TARGET:-${GITHUB_REPOSITORY:?REPO_TARGET or GITHUB_REPOSITORY required}}"
 LINEAR_TEAM_KEY="${LINEAR_TEAM_KEY:-}"

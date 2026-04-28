@@ -1,6 +1,8 @@
 name: CodeQL
 
-# Free on public repositories — scans the security-digest.sh shell scripts.
+# Free on public repos so I run it here — useful mostly for the
+# GitHub Actions YAML, where I'm most likely to make a mistake
+# I won't notice (workflow injection, untrusted action versions, etc.).
 
 on:
   pull_request:

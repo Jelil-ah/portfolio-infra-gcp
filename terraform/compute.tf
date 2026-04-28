@@ -15,7 +15,8 @@ resource "google_compute_instance" "app_server" {
     subnetwork = google_compute_subnetwork.subnet.id
 
     access_config {
-      # Public IP allocated dynamically
+      # Empty block = ephemeral public IP. Good enough — the DNS records
+      # point at Dokploy which keeps a stable hostname even if the IP rotates.
     }
   }
 
