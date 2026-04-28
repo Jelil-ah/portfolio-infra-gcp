@@ -1,0 +1,106 @@
+name: Sync Resolved Alerts → Linear
+
+# Demo workflow — manual dispatch only on the public showcase.
+# Configure LINEAR_API_KEY repo secret to test.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  security-events: read
+  contents: read
+
+jobs:
+  sync-linear:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Close Linear tickets for resolved alerts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "${LINEAR_API_KEY:-}" ]; then
+            echo "LINEAR_API_KEY not set — skipping."
+            exit 0
+          fi
+
+          linear_gql() {
+            curl -sf --max-time 15 \
+              -X POST "https://api.linear.app/graphql" \
+              -H "Authorization: $LINEAR_API_KEY" \
+              -H "Content-Type: application/json" \
+              -d "$1" || echo '{"data":null}'
+          }
+
+          # Get all open Linear tickets with alert-ref tags
+          echo "Fetching open security tickets from Linear..."
+          QUERY='{"query": "{ issueSearch(query: \"[Security]\", first: 50) { nodes { id identifier description state { name } } } }"}'
+          RESULT=$(linear_gql "$QUERY")
+
+          # Debug: show what Linear returned
+          echo "Linear response: $(echo "$RESULT" | jq -c '.data.issueSearch // "null"')"
+
+          # Null-safe extraction
+          TICKETS=$(echo "$RESULT" | jq -c '[(.data.issueSearch.nodes // [])[] | select(.state.name != "Done" and .state.name != "Canceled" and (.description | contains("alert-ref:")))]')
+          TICKET_COUNT=$(echo "$TICKETS" | jq 'length')
+
+          echo "Found $TICKET_COUNT open security tickets."
+
+          if [ "$TICKET_COUNT" -eq 0 ]; then
+            echo "Nothing to sync."
+            exit 0
+          fi
+
+          # Get the "Done" state ID
+          FIRST_ID=$(echo "$TICKETS" | jq -r '.[0].id')
+          STATE_QUERY=$(jq -n --arg id "$FIRST_ID" \
+            '{query: "query($id: String!) { issue(id: $id) { team { states { nodes { id name } } } } }", variables: {id: $id}}')
+          STATE_RESULT=$(linear_gql "$STATE_QUERY")
+          DONE_STATE_ID=$(echo "$STATE_RESULT" | jq -r '(.data.issue.team.states.nodes // [])[] | select(.name == "Done") | .id')
+
+          if [ -z "$DONE_STATE_ID" ]; then
+            echo "Could not find 'Done' state — skipping."
+            exit 0
+          fi
+
+          CLOSED=0
+
+          # Use process substitution to avoid subshell (keeps CLOSED counter)
+          while IFS= read -r ticket; do
+            TICKET_ID=$(echo "$ticket" | jq -r '.id')
+            IDENTIFIER=$(echo "$ticket" | jq -r '.identifier')
+            DESC=$(echo "$ticket" | jq -r '.description')
+
+            # Extract alert-ref from description (no Perl regex needed)
+            REF=$(echo "$DESC" | sed -n 's/.*<!-- alert-ref:\(.*\) -->.*/\1/p' | head -1)
+            [ -z "$REF" ] && continue
+
+            TYPE=$(echo "$REF" | cut -d: -f1)
+            REPO=$(echo "$REF" | cut -d: -f2-3)
+
+            STILL_OPEN=false
+
+            if [ "$TYPE" = "codeql" ]; then
+              RULE=$(echo "$REF" | cut -d: -f4)
+              ALERTS=$(gh api "repos/$REPO/code-scanning/alerts" --jq "[.[] | select(.state==\"open\" and .rule.id==\"$RULE\")]" 2>/dev/null) || ALERTS="[]"
+              [ "$(echo "$ALERTS" | jq 'length')" -gt 0 ] && STILL_OPEN=true
+            elif [ "$TYPE" = "dependabot" ]; then
+              DEP=$(echo "$REF" | cut -d: -f4-)
+              ALERTS=$(gh api "repos/$REPO/dependabot/alerts" --jq "[.[] | select(.state==\"open\" and .dependency.package.name==\"$DEP\")]" 2>/dev/null) || ALERTS="[]"
+              [ "$(echo "$ALERTS" | jq 'length')" -gt 0 ] && STILL_OPEN=true
+            fi
+
+            if [ "$STILL_OPEN" = "false" ]; then
+              echo "Alert resolved — closing $IDENTIFIER"
+              MUTATION=$(jq -n --arg id "$TICKET_ID" --arg state "$DONE_STATE_ID" \
+                '{query: "mutation($id: String!, $input: IssueUpdateInput!) { issueUpdate(id: $id, input: $input) { success } }", variables: {id: $id, input: {stateId: $state}}}')
+              linear_gql "$MUTATION" > /dev/null
+              CLOSED=$((CLOSED + 1))
+            else
+              echo "$IDENTIFIER — alert still open, skipping."
+            fi
+          done < <(echo "$TICKETS" | jq -c '.[]')
+
+          echo "Sync complete. Closed: $CLOSED"

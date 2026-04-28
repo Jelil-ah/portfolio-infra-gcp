@@ -1,0 +1,30 @@
+language: en
+reviews:
+  profile: assertive
+  request_changes_workflow: true
+  high_level_summary: true
+  high_level_summary_placeholder: "@coderabbitai summary"
+  poem: false
+  review_status: true
+  auto_review:
+    enabled: true
+    drafts: false
+  path_instructions:
+    - path: "terraform/**"
+      instructions: "Review infrastructure security: firewall rules, exposed ports, IAM, least privilege, state file handling. Flag any 0.0.0.0/0 exposures, hardcoded credentials, or missing variables."
+    - path: ".github/workflows/**"
+      instructions: "Check CI/CD security: pinned action versions (no @master/@main), no hardcoded secrets, minimal permissions block, OIDC where possible."
+    - path: ".github/scripts/**"
+      instructions: "Shell script safety: set -euo pipefail, input quoting, command injection vectors, error handling."
+
+chat:
+  auto_reply: true
+
+tone_instructions: |
+  The reader is a DevOps engineer. Explain in terms of:
+  - Infrastructure impact (what breaks if this is wrong)
+  - Security implications (what's exposed, what's protected)
+  - Operational risk (uptime, deployment, monitoring)
+  Keep it practical. Skip theoretical CS explanations.
+  If something is a security issue, explain what an attacker could actually do.
+  Use short sentences. No fluff.

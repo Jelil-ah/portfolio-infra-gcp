@@ -1,0 +1,34 @@
+# Terraform state and cache
+**/.terraform/*
+*.tfstate
+*.tfstate.*
+*.tfstate.backup
+crash.log
+crash.*.log
+
+# Sensitive variable files
+*.tfvars
+!*.tfvars.example
+*.auto.tfvars
+
+# CLI override
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+
+# Plan output
+*.tfplan
+.terraformrc
+terraform.rc
+
+# Editor
+.idea/
+.vscode/
+.DS_Store
+
+# Secrets
+*.pem
+*.key
+.env
+.env.*

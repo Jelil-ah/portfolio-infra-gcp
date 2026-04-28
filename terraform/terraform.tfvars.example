@@ -1,0 +1,7 @@
+project_id          = "your-gcp-project-id"
+region              = "europe-west1"
+zone                = "europe-west1-b"
+vm_name             = "adss-server"
+machine_type        = "e2-small"
+ssh_user            = "your-linux-user"
+ssh_public_key_path = "~/.ssh/id_ed25519.pub"

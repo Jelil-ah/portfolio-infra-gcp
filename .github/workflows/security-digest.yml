@@ -1,0 +1,35 @@
+name: Daily Security Digest
+
+# Demo workflow on the public showcase — manual dispatch only.
+# Configuration via repository variables / secrets:
+#   - vars.LINEAR_TEAM_KEY (optional) — Linear team key to file tickets under
+#   - secrets.GROQ_API_KEY (optional) — enables AI summary
+#   - secrets.LINEAR_API_KEY (optional) — enables Linear ticket creation
+# Defaults scan the repository the workflow runs in.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  security-events: read
+  issues: write
+  contents: read
+
+jobs:
+  digest:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Run security digest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO_OWNER: ${{ github.repository_owner }}
+          REPO_TARGET: ${{ github.repository }}
+          LINEAR_TEAM_KEY: ${{ vars.LINEAR_TEAM_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}
+        run: |
+          chmod +x .github/scripts/security-digest.sh
+          .github/scripts/security-digest.sh
